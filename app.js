@@ -1,6 +1,6 @@
 const $=s=>document.querySelector(s),app=$('#app');
 const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-let scores=store.get('scores',{}),rate=store.get('rate',0.9),flt=store.get('flt',{level:'All',cat:'All'});
+let scores=store.get('scores',{}),gs=store.get('gs',{}),hide=store.get('hide',false),rate=store.get('rate',0.9),flt=store.get('flt',{level:'All',cat:'All'});
 let run=0,rec=null,voice=null;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition,TTS='speechSynthesis' in window;
 function pickVoice(){const v=speechSynthesis.getVoices().filter(x=>/^en/i.test(x.lang));voice=v.find(x=>/en-(US|GB)/i.test(x.lang))||v[0]||null}
@@ -9,55 +9,88 @@ const say=t=>new Promise(r=>{if(!TTS)return r();speechSynthesis.cancel();const u
 function stop(){run++;if(TTS)speechSynthesis.cancel();if(rec){try{rec.abort()}catch(e){}rec=null}}
 const words=t=>t.toLowerCase().replace(/[^a-z' ]/g,' ').split(/\s+/).filter(Boolean);
 const uniq=a=>[...new Set(a)];
+const plain=t=>t.replace(/\{([^}]*)\}/g,(m,b)=>b.split('~')[0].split('|')[0]);
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const esc=s=>(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 
-function route(){stop();const h=location.hash||'#/';
+function route(){stop();app.classList.remove('in');void app.offsetWidth;app.classList.add('in');const h=location.hash||'#/';
  $('#n1').className=h.startsWith('#/meet')?'':'on';$('#n2').className=h.startsWith('#/meet')?'on':'';
- if(h.startsWith('#/d/'))return dialogue(h.slice(4));
+ if(h.startsWith('#/d/')){const p=h.slice(4).split('/');return dialogue(p[0],p[1]==='g')}
  if(h.startsWith('#/meet'))return meet();
  list()}
 addEventListener('hashchange',route);
 
+const ICON={'Daily life':'\u{1F4AC}','Food':'\u{1F35C}','Travel':'\u2708\uFE0F','Shopping':'\u{1F6CD}\uFE0F','Health':'\u{1FA7A}','Work':'\u{1F4BC}'};
+const ring=(p,l)=>`<span class="ring" style="--p:${p}" title="${l||''}"><b>${p}</b></span>`;
+function confetti(){if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;const w=document.createElement('div');w.className='cf';
+ for(let i=0;i<48;i++){const e=document.createElement('i');e.style.cssText=`--x:${Math.random()*100}vw;--r:${Math.random()*720-360}deg;--d:${1.6+Math.random()*1.4}s;--w:${6+Math.random()*6}px;--c:${['#8b6bff','#22d3ee','#ff6fae','#ffd166','#4ade80'][i%5]}`;w.appendChild(e)}
+ document.body.appendChild(w);setTimeout(()=>w.remove(),3600)}
 function list(){
  const lv=['All','Beginner','Intermediate','Advanced'],cats=['All',...uniq(DIALOGUES.map(d=>d.cat))];
  const opt=(a,v)=>a.map(x=>`<option${x===v?' selected':''}>${x}</option>`).join('');
  const rows=DIALOGUES.filter(d=>(flt.level==='All'||d.level===flt.level)&&(flt.cat==='All'||d.cat===flt.cat));
- app.innerHTML=`<p class="note">Pick a dialogue. Listen first, then play one role and speak the lines.</p>
+ const sp=DIALOGUES.filter(d=>scores[d.id]!=null).length,gd=DIALOGUES.filter(d=>gs[d.id]!=null).length;
+ app.innerHTML=`<section class="hero"><h2>Speak English<br><span>like you mean it.</span></h2><p>Real dialogues, your own voice, and grammar that finally makes sense.</p>
+ <div class="stats"><div><b>${DIALOGUES.length}</b><small>dialogues</small></div><div><b>${sp}</b><small>spoken</small></div><div><b>${gd}</b><small>grammar done</small></div></div></section>
  <div class="row"><select id="fl" aria-label="Level">${opt(lv,flt.level)}</select><select id="fc" aria-label="Topic">${opt(cats,flt.cat)}</select></div>`+
- (rows.length?rows.map(d=>`<a class="item" href="#/d/${d.id}">${scores[d.id]!=null?`<span class="sc">${scores[d.id]}%</span>`:''}<b>${d.title}</b><small>${d.level}, ${d.cat}</small></a>`).join(''):'<p class="note">No dialogue matches. Choose another level or topic.</p>');
+ (rows.length?rows.map((d,k)=>`<a class="item" style="--i:${k}" href="#/d/${d.id}"><span class="ic">${ICON[d.cat]||'\u{1F4AC}'}</span><span class="tx"><b>${d.title}</b><span class="chip">${d.level}</span><small>${d.cat}</small></span><span class="rg">${scores[d.id]!=null?ring(scores[d.id],'Speaking score'):''}${gs[d.id]!=null?ring(gs[d.id],'Grammar score'):''}</span></a>`).join(''):'<p class="note">No dialogue matches. Choose another level or topic.</p>');
  $('#fl').onchange=e=>{flt.level=e.target.value;store.set('flt',flt);list()};
  $('#fc').onchange=e=>{flt.cat=e.target.value;store.set('flt',flt);list()}}
 
-function dialogue(id){
+function dialogue(id,g){
  const d=DIALOGUES.find(x=>x.id===id);if(!d){location.hash='#/';return}
- app.innerHTML=`<p><a href="#/">&larr; All dialogues</a></p><h2 style="margin:4px 0">${d.title}</h2><p class="note">${d.level}, ${d.cat}${scores[id]!=null?`. Best score: ${scores[id]}%`:''}</p>
- <div id="lines">${d.lines.map((t,i)=>`<div class="ln ${i%2?'b':''}" id="l${i}"><small>${d.roles[i%2]}</small><div class="bub">${t}</div><div class="fb" id="fb${i}"></div></div>`).join('')}</div>
+ const head=`<p><a href="#/">&larr; All dialogues</a></p><h2 style="margin:4px 0">${d.title}</h2><p class="note">${d.level}, ${d.cat}</p>
+ <nav class="tabs"><a href="#/d/${id}" class="${g?'':'on'}">Speak</a><a href="#/d/${id}/g" class="${g?'on':''}">Grammar</a></nav>`;
+ if(g)return grammar(d,head);
+ app.innerHTML=head+`<p class="note">${scores[id]!=null?`Best speaking score: ${scores[id]}%. `:''}Listen first, then play one role and speak your lines.</p>
+ <div id="lines">${d.lines.map((t,i)=>`<div class="ln ${i%2?'b':''}" id="l${i}" style="--i:${i}"><small>${d.roles[i%2]}</small><div class="bub">${plain(t)}</div><div class="fb" id="fb${i}"></div></div>`).join('')}</div>
  <div class="row"><button id="ls">Listen to all</button><button id="p0">Practice as ${d.roles[0]}</button><button id="p1">Practice as ${d.roles[1]}</button><button class="g" id="st">Stop</button></div>
+ <label class="note"><input type="checkbox" id="hd"${hide?' checked':''}> Hide my lines while I practice (tap a hidden line to peek)</label><br>
  <label class="note">Speed: <input type="range" id="sp" min="0.5" max="1.2" step="0.1" value="${rate}"></label>
  <p class="note">${SR?'The microphone checks your speech. Allow microphone access when asked.':'Voice check needs Chrome or Edge. In this browser you can still listen and read aloud.'}</p>`;
  $('#sp').oninput=e=>{rate=+e.target.value;store.set('rate',rate)};
+ $('#hd').onchange=e=>{hide=e.target.checked;store.set('hide',hide)};
+ $('#lines').onclick=e=>{const b=e.target.closest('.bub');if(b)b.classList.toggle('hid')};
  $('#st').onclick=()=>{stop();mark(-1)};
  $('#ls').onclick=()=>listen(d);$('#p0').onclick=()=>practice(d,0);$('#p1').onclick=()=>practice(d,1)}
 
+function grammar(d,head){
+ let n=0,first=0,ans=0;
+ const html=d.lines.map((t,i)=>`<div class="ln ${i%2?'b':''}" id="l${i}" style="--i:${i}"><small>${d.roles[i%2]}</small><div class="bub">${t.replace(/\{([^}]*)\}/g,(m,b)=>{const p=b.split('~'),op=p[0].split('|'),k=n++;
+  return `<span class="gq" id="g${k}" data-l="${i}" data-c="${esc(op[0])}" data-w="${esc(p[1])}">${shuffle(op).map(x=>`<button class="opt" data-k="${k}" data-v="${esc(x)}">${x}</button>`).join('')}</span>`})}</div><div class="fb"><div id="gm${i}"></div><div id="gw${i}"></div></div></div>`).join('');
+ const total=n;
+ app.innerHTML=head+`<p class="note">Choose the correct word for each blank. When you choose the right word, you see why it is right and why the other choices are not.</p><div id="lines">${html}</div><div id="end"></div>`;
+ $('#lines').onclick=e=>{const b=e.target.closest('.opt');if(!b||b.disabled)return;
+  const q=$('#g'+b.dataset.k),l=q.dataset.l,c=q.dataset.c,w=q.dataset.w;
+  if(b.dataset.v!==c){b.disabled=true;b.classList.add('bad');q.classList.remove('shake');void q.offsetWidth;q.classList.add('shake');q.dataset.miss=1;$('#gm'+l).innerHTML='<span class="bad">Not quite. Try another word.</span>';return}
+  if(!q.dataset.miss)first++;ans++;
+  q.outerHTML=`<b class="ok pop">${c}</b>`;$('#gm'+l).innerHTML='';
+  $('#gw'+l).insertAdjacentHTML('beforeend',`<div class="why"><b class="ok">Correct.</b> ${w}</div>`);
+  if(ans===total){const pct=Math.round(100*first/total);if(pct>=70)confetti();if(pct>(gs[d.id]||0)){gs[d.id]=pct;store.set('gs',gs)}
+   $('#end').innerHTML=`<div class="done">${ring(pct)}<div><b>Done!</b><br>${first} of ${total} correct on the first try.</div></div><div class="row"><button id="ag">Play again</button><button class="g" id="ln">Listen to the dialogue</button></div>`;
+   $('#ag').onclick=()=>grammar(d,head);$('#ln').onclick=()=>listen(d)}}}
+
 function mark(i){document.querySelectorAll('.ln').forEach((e,k)=>e.classList.toggle('now',k===i));const e=$('#l'+i);if(e)e.scrollIntoView({block:'center',behavior:'smooth'})}
-async function listen(d){stop();const t=run;for(let i=0;i<d.lines.length;i++){if(t!==run)return;mark(i);await say(d.lines[i])}mark(-1)}
+async function listen(d){stop();const t=run;for(let i=0;i<d.lines.length;i++){if(t!==run)return;mark(i);await say(plain(d.lines[i]))}mark(-1)}
 async function practice(d,me){stop();const t=run,got=[];
+ document.querySelectorAll('.bub').forEach((e,i)=>e.classList.toggle('hid',hide&&i%2===me));
  document.querySelectorAll('.fb').forEach(e=>e.innerHTML='');
  for(let i=0;i<d.lines.length;i++){if(t!==run)return;mark(i);
-  if(i%2!==me){await say(d.lines[i]);continue}
-  const s=await hear(d.lines[i],i,t);if(t!==run)return;got.push(s)}
- mark(-1);const avg=got.length?Math.round(got.reduce((a,b)=>a+b,0)/got.length):0;
- if(avg>(scores[d.id]||0)){scores[d.id]=avg;store.set('scores',scores)}
- $('#lines').insertAdjacentHTML('beforeend',`<p class="note"><b>Finished. Your score: ${avg}%.</b> Try the other role, or choose a new dialogue.</p>`)}
+  if(i%2!==me){await say(plain(d.lines[i]));continue}
+  const s=await hear(plain(d.lines[i]),i,t);if(t!==run)return;got.push(s)}
+ mark(-1);document.querySelectorAll('.bub').forEach(e=>e.classList.remove('hid'));const avg=got.length?Math.round(got.reduce((a,b)=>a+b,0)/got.length):0;
+ if(avg>=70)confetti();if(avg>(scores[d.id]||0)){scores[d.id]=avg;store.set('scores',scores)}
+ $('#lines').insertAdjacentHTML('beforeend',`<div class="done">${ring(avg)}<div><b>Finished!</b><br>Try the other role, or choose a new dialogue.</div></div>`)}
 
 function hear(text,i,t){return new Promise(res=>{const box=$('#fb'+i),tw=words(text);
- const done=s=>res(s);
+ const done=s=>{const b=$('#l'+i+' .bub');if(b)b.classList.remove('hid');res(s)};
  const showRes=said=>{const hs=new Set(words(said)),hit=tw.filter(w=>hs.has(w)).length,pct=Math.round(100*hit/tw.length);
   const html=text.split(' ').map(w=>{const n=words(w)[0];return !n||hs.has(n)?`<span class="ok">${w}</span>`:`<span class="bad">${w}</span>`}).join(' ');
   box.innerHTML=`${pct}% &nbsp;${html}<br><button class="g" id="rt">Try again</button><button id="nx">Next</button>`;
   $('#rt').onclick=go;$('#nx').onclick=()=>done(pct)};
  const go=()=>{
   if(!SR){box.innerHTML='Read this line aloud, then <button id="nx">Next</button>';$('#nx').onclick=()=>done(0);return}
-  box.innerHTML='<b>Speak now...</b>';
+  box.innerHTML='<span class="wave"><i></i><i></i><i></i><i></i><i></i></span> <b>Listening... speak now</b>';
   let ok=false;rec=new SR();rec.lang='en-US';
   rec.onresult=e=>{ok=true;showRes(e.results[0][0].transcript)};
   const fail=()=>{if(ok||t!==run)return;ok=true;box.innerHTML='I did not hear you. Check the microphone. <button id="rt">Try again</button><button class="g" id="nx">Skip</button>';$('#rt').onclick=go;$('#nx').onclick=()=>done(0)};

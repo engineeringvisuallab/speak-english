@@ -10,5 +10,8 @@ Browser-based English speaking practice. Works on phone, tablet, laptop and PC. 
 
 No GitHub Action is needed. Use Chrome or Edge for the microphone check (Android, Windows, Mac). Listening works in all browsers.
 
+## Rules
+The app is English only. Run `node tools/check-english-only.js` before publishing.
+
 ## Add more dialogues
-Open `dialogues.js`, copy one block, change `id`, `title`, `cat`, `level`, `roles` and `lines` (lines alternate between the two roles).
+Open `dialogues.js`, copy one block, change `id`, `title`, `cat`, `level`, `roles` and `lines` (lines alternate between the two roles). To add a grammar blank, write `{correct|wrong|wrong~why}` inside a line. The first word is the correct one.
